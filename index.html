@@ -492,6 +492,9 @@
     // The scene is drawn on a small canvas and enlarged with nearest-neighbor pixels.
     const world = $('world'), pen = world.getContext('2d');
     const backdrop = document.createElement('canvas'), back = backdrop.getContext('2d');
+    const scenery = document.createElement('canvas'), sceneryPen = scenery.getContext('2d');
+    const waterMask = document.createElement('canvas'), maskPen = waterMask.getContext('2d');
+    const reflection = document.createElement('canvas'), reflectionPen = reflection.getContext('2d');
     const foreground = document.createElement('canvas'), front = foreground.getContext('2d');
     let w = 0, h = 0, worldFrame = 0, finaleStart = 0, lastWorld = 0, nextHeart = 0, nextMain = 0;
     let shells = [], stars = [], ambientHearts = [];
@@ -613,6 +616,35 @@
       ridge(c,[[0,.485],[.025,.479],[.046,.478],[.068,.483],[.093,.481],[.12,.485]],'#67506a');
       ridge(c,[[.90,.485],[.925,.480],[.94,.477],[.962,.481],[.98,.479],[1,.483],[1,.487]],'#67506a');
     }
+    function wildflower(c,x,y,size,color,kind) {
+      x=Math.round(x); y=Math.round(y); size=Math.max(1,Math.round(size));
+      const stem=3*size+(kind===2?size:0);
+      line(c,x,y,x-1,y-stem,'#668575');
+      rect(c,x-2*size,y-size,2*size,size,'#879878');
+      if(kind===1) {
+        // Tulip petals.
+        rect(c,x-2*size,y-stem-2*size,4*size,2*size,color);
+        rect(c,x-2*size,y-stem-3*size,size,2*size,color);
+        rect(c,x+size,y-stem-3*size,size,2*size,color);
+      } else if(kind===2) {
+        // A little spike of lavender.
+        rect(c,x-size,y-stem-2*size,2*size,3*size,color);
+        rect(c,x-2*size,y-stem-size,size,size,color);
+        rect(c,x,y-stem-3*size,size,size,color);
+      } else {
+        rect(c,x-2*size,y-stem-size,4*size,2*size,color);
+        rect(c,x-size,y-stem-2*size,2*size,4*size,color);
+        rect(c,x,y-stem,size,size,'#ffdb93');
+      }
+    }
+    function insideRidge(x,y,points) {
+      let inside=false;
+      for(let i=0,j=points.length-1;i<points.length;j=i++) {
+        const a=points[i],b=points[j];
+        if((a[1]>y)!==(b[1]>y) && x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0]) inside=!inside;
+      }
+      return inside;
+    }
     function paintCity(c) {
       const r=randomSeed(91821);
       // The city is silhouetted against the open water.
@@ -653,10 +685,13 @@
         rect(c,x,y,u,u,r()>.5?'#b47f79':'#80647a');
       }
       // Overlapping foothills frame the distant city and deepen the valley.
-      ridge(c,[[0,.63],[.05,.64],[.12,.665],[.18,.67],[.25,.704],[.34,.723],[.43,.756],[.49,.775],[.36,.82],[0,.90]],'#383047');
-      ridge(c,[[1,.62],[.94,.64],[.88,.661],[.82,.67],[.75,.699],[.67,.718],[.57,.756],[.51,.775],[.67,.82],[1,.90]],'#352b43');
-      ridge(c,[[0,.68],[.09,.69],[.17,.72],[.24,.729],[.31,.751],[.4,.767],[.48,.792],[.38,.86],[0,.95]],'#28263b');
-      ridge(c,[[1,.67],[.92,.693],[.85,.713],[.77,.73],[.70,.754],[.61,.77],[.52,.792],[.64,.86],[1,.95]],'#29243a');
+      const hills=[
+        [[0,.63],[.05,.64],[.12,.665],[.18,.67],[.25,.704],[.34,.723],[.43,.756],[.49,.775],[.36,.82],[0,.90]],
+        [[1,.62],[.94,.64],[.88,.661],[.82,.67],[.75,.699],[.67,.718],[.57,.756],[.51,.775],[.67,.82],[1,.90]],
+        [[0,.68],[.09,.69],[.17,.72],[.24,.729],[.31,.751],[.4,.767],[.48,.792],[.38,.86],[0,.95]],
+        [[1,.67],[.92,.693],[.85,.713],[.77,.73],[.70,.754],[.61,.77],[.52,.792],[.64,.86],[1,.95]]
+      ];
+      ['#383047','#352b43','#28263b','#29243a'].forEach((col,i)=>ridge(c,hills[i],col));
       for(let i=0;i<w*2;i++) {
         const x=r(), edge=Math.abs(x-.5);
         const y=.795-edge*.22+r()*.045;
@@ -664,6 +699,17 @@
         rect(c,x*w,y*h,(1+Math.floor(r()*4))*u,u,r()>.5?'#725268':'#171a30');
       }
       c.globalAlpha=1;
+      // Scatter flowers across every hillside, including the gaps between the roads.
+      const flowerColors=['#cf8ba7','#d6ae82','#a996cf','#d5a8bf','#93aec9','#d7c69e'];
+      const step=Math.max(5,Math.round(h/85));
+      for(let yy=h*.625;yy<h*.95;yy+=step) {
+        for(let xx=0;xx<w;xx+=step) {
+          const x=xx+r()*step, y=yy+r()*step;
+          if(!hills.some(shape=>insideRidge(x/w,y/h,shape)) || r()<.17) continue;
+          const col=flowerColors[Math.floor(r()*flowerColors.length)];
+          wildflower(c,x,y,1,col,Math.floor(r()*3));
+        }
+      }
     }
     const roadBranches=[
       {start:[.12,.657],ctrl:[[.20,.69],[.43,.715]],join:.64},
@@ -858,7 +904,25 @@
       rect(g,9,7,2,8,'#945e68'); rect(g,11,5,4,2,'#a66c70');
       rect(g,16,12,2,8,'#805064'); rect(g,8,20,2,3,'#805064');
       rect(g,17,10,3,2,'#e79aaa');
-      return {boy,girl};
+      // A second boy wears a different jacket and scarf.
+      const leftBoy=document.createElement('canvas');
+      leftBoy.width=25; leftBoy.height=49;
+      const lb=leftBoy.getContext('2d');
+      lb.drawImage(boy,0,0);
+      const sprite=lb.getImageData(0,0,25,49), pixels=sprite.data;
+      const recolor=new Map([
+        [0x254353,0x765034],[0x396274,0xa96d3d],[0x537b85,0xd39859],
+        [0x1d3345,0x53382e],[0xd59b68,0x71a4a2],[0xbd795c,0x507e85],
+        [0x624250,0x493348],[0xb27b70,0x886577],[0x85575c,0x624459]
+      ]);
+      for(let i=0;i<pixels.length;i+=4) {
+        const key=(pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2];
+        if(!recolor.has(key)) continue;
+        const col=recolor.get(key);
+        pixels[i]=(col>>16)&255; pixels[i+1]=(col>>8)&255; pixels[i+2]=col&255;
+      }
+      lb.putImageData(sprite,0,0);
+      return {boy,girl,leftBoy};
     }
     const people=makePeople();
     function paintForeground(c) {
@@ -892,25 +956,26 @@
         return 1;
       }
       const petals=['#ff8db8','#ffd18a','#c79cff','#f8c5db','#9ecff2','#fff0c8'];
-      for(let cluster=0;cluster<100;cluster++) {
-        const cx=r(), gy=groundAt(cx), cy=gy+(1-gy)*(.15+r()*.78);
-        for(let j=0;j<5;j++) {
-          const x=Math.round((cx+(r()-.5)*.045)*w);
-          const y=Math.round((cy+(r()-.5)*.018)*h);
-          if(x<0 || x>=w || y>h-2 || y<h*groundAt(x/w)+3) continue;
+      // Jittered spacing fills the open ground while keeping the flowers varied.
+      const step=Math.max(6,Math.round(h/72));
+      for(let yy=h*.835;yy<h;yy+=step) {
+        for(let xx=0;xx<w;xx+=step) {
+          const x=xx+r()*step, y=yy+r()*step;
+          if(y>=h-1 || y<h*groundAt(x/w)+2 || r()<.10) continue;
           if(Math.abs(x/w-.5)<.15 && y<h*.87) continue;
-          const stem=3+Math.floor(r()*7), col=petals[Math.floor(r()*petals.length)];
-          line(c,x,y,x-1,y-stem,'#66816e');
-          rect(c,x-2,y-2,2,1,'#819079');
-          rect(c,x-2,y-stem-1,5,2,col);
-          rect(c,x-1,y-stem-2,3,4,col);
-          rect(c,x,y-stem,1,1,'#ffdfa0');
-          if(r()>.55) {
-            rect(c,x-3,y-stem,2,2,col); rect(c,x+2,y-stem,2,2,col);
-            rect(c,x,y-stem-3,1,2,col);
-          }
+          const col=petals[Math.floor(r()*petals.length)];
+          wildflower(c,x,y,1,col,Math.floor(r()*3));
+          if(r()>.65 && y+2<h) wildflower(c,x+3,y+2,1,petals[Math.floor(r()*petals.length)],0);
         }
       }
+      // A tiny distant boy stands on the far-left slope.
+      const lx=Math.round(w*.05);
+      const ls=Math.max(1,Math.floor(Math.min(w*.025/7,h*.025/13)));
+      const lf=Math.round(h*groundAt(.05));
+      poly(c,[[lx-5*ls,lf],[lx-3*ls,lf-ls],[lx+3*ls,lf-ls],
+        [lx+6*ls,lf+ls],[lx+2*ls,lf+2*ls],[lx-4*ls,lf+ls]],'#443449');
+      c.imageSmoothingEnabled=false;
+      c.drawImage(people.leftBoy,lx-3.5*ls,lf-13*ls,7*ls,13*ls);
       const s=Math.max(1,Math.min(Math.round(h*.185/49),Math.floor(w*.30/50)));
       const feet=Math.round(h*.835), center=Math.round(w*.5);
       rect(c,center-25*s,feet-1,50*s,2,'#101427');
@@ -925,16 +990,23 @@
       const pixel = Math.max(1.7, cssW / 760, cssH / 900);
       w = Math.max(1, Math.round(cssW / pixel));
       h = Math.max(1, Math.round(cssH / pixel));
-      for (const layer of [world, backdrop, foreground]) {
+      for (const layer of [world, backdrop, foreground, scenery, waterMask, reflection]) {
         layer.width = w;
         layer.height = h;
         layer.getContext('2d').imageSmoothingEnabled = false;
       }
       paintSky(back, 27419);
       paintOcean(back);
-      paintCity(back);
-      paintBranches(back);
-      paintBridge(back);
+      paintCity(sceneryPen);
+      paintBranches(sceneryPen);
+      paintBridge(sceneryPen);
+      back.drawImage(scenery,0,0);
+      // Only open water can show reflections. The city and hills block them.
+      maskPen.fillStyle='#fff';
+      maskPen.fillRect(0,Math.round(h*.485),w,Math.ceil(h*.205));
+      maskPen.globalCompositeOperation='destination-out';
+      maskPen.drawImage(scenery,0,0);
+      maskPen.globalCompositeOperation='source-over';
       paintForeground(front);
       const r=randomSeed(7611);
       ambientHearts=Array.from({length:15},()=>({x:r(),y:r(),phase:r()*6.28,size:r()>.8?2:1}));
@@ -986,6 +1058,90 @@
     }
     function heartRadius(large) {
       return large ? Math.min(w*.405,h*.235) : Math.min(w*.145,h*.105);
+    }
+    function waterWave(x,y,t) {
+      // Crossing wave trains drift toward the viewer at different speeds.
+      return Math.sin(x*.068+y*.64-t*1.25)
+        + .58*Math.sin(x*.113-y*.31-t*.79)
+        + .32*Math.sin(x*.028+y*.23-t*.48);
+    }
+    function drawMovingWater(t) {
+      const c=reflectionPen, horizon=Math.round(h*.485), bottom=Math.ceil(h*.69);
+      c.clearRect(0,0,w,h);
+      const sea=c.createLinearGradient(0,horizon,0,h*.69);
+      sea.addColorStop(0,'#a86d82');
+      sea.addColorStop(.18,'#735d7c');
+      sea.addColorStop(.48,'#465572');
+      sea.addColorStop(1,'#293c59');
+      c.fillStyle=sea; c.fillRect(0,horizon,w,bottom-horizon);
+      // Narrow distant crests widen into rolling ripples nearer the shore.
+      for(let y=horizon+2;y<bottom;y+=2) {
+        const d=(y-horizon)/(bottom-horizon);
+        const stride=3+Math.round(d*5);
+        for(let x=0;x<w;x+=stride) {
+          const wave=waterWave(x,y,t);
+          const length=stride*(.65+d*.35);
+          if(wave>.65) {
+            c.globalAlpha=Math.min(.70,(wave-.45)*.38);
+            rect(c,x,y,length,1,d<.3?'#dca4a7':'#91aac1');
+          } else if(wave<-.75) {
+            c.globalAlpha=Math.min(.54,(-wave-.55)*.32);
+            rect(c,x,y,length,1,'#263653');
+          }
+          // Sunset glints follow the moving crests and spread with distance.
+          const sunDistance=Math.abs(x-w*.77)/(w*(.018+d*.16));
+          if(sunDistance<1 && wave>.12+sunDistance*.62) {
+            c.globalAlpha=(1-sunDistance*.65)*Math.min(.88,.34+wave*.24);
+            rect(c,x,y,Math.max(1,length*(.55+wave*.30)),1,
+              wave>1.15?'#ffe0a2':'#f3a18a');
+          }
+        }
+      }
+      c.globalAlpha=1;
+      rect(c,0,horizon,w,1,'#d79891');
+      c.globalCompositeOperation='destination-in';
+      c.drawImage(waterMask,0,0);
+      c.globalCompositeOperation='source-over';
+      pen.drawImage(reflection,0,0);
+    }
+    function drawWaterReflections(shells,t,waveTime=t) {
+      const c=reflectionPen, horizon=h*.485;
+      c.clearRect(0,0,w,h);
+      for(const shell of shells) {
+        const rise=shell.large?1.12:.85, life=shell.large?6.6:4.5;
+        const elapsed=t-shell.born-rise-.06;
+        if(elapsed<0 || elapsed>life-rise-.06) continue;
+        const grow=1-Math.pow(1-Math.min(1,elapsed/1.05),3);
+        const fade=Math.min(1,Math.max(0,1-(elapsed-1.6)/(life-rise-1.6)));
+        const radius=heartRadius(shell.large), cx=shell.x*w;
+        const cy=horizon+(horizon-shell.y*h)*.16;
+        const rgb=fireworkColors[shell.palette].glow.join(',');
+        // A faint pool of colored light under each burst.
+        c.save();
+        c.translate(cx,cy); c.scale(1,.20);
+        const glow=c.createRadialGradient(0,0,0,0,0,radius*1.25);
+        glow.addColorStop(0,'rgba('+rgb+','+(fade*grow*.16)+')');
+        glow.addColorStop(1,'rgba('+rgb+',0)');
+        c.fillStyle=glow;
+        c.fillRect(-radius*1.3,-radius*1.3,radius*2.6,radius*2.6);
+        c.restore();
+        // Mirror the sparks in short, broken horizontal ripples.
+        for(const p of shell.particles) {
+          const y=cy-p.y*radius*grow*.20;
+          const baseX=cx+p.x*radius*grow;
+          const ripple=waterWave(baseX,y,waveTime);
+          const x=baseX+ripple*(1+Math.max(0,y-horizon)*.08);
+          const a=fade*grow*p.life*(.20+.12*ripple);
+          if(a<.03) continue;
+          c.globalAlpha=a;
+          rect(c,x,y,1+Math.floor((1+Math.abs(ripple))*Math.min(3,radius/35)),1,p.color);
+        }
+        c.globalAlpha=1;
+      }
+      c.globalCompositeOperation='destination-in';
+      c.drawImage(waterMask,0,0);
+      c.globalCompositeOperation='source-over';
+      pen.drawImage(reflection,0,0);
     }
     function fireworkLight(c,shell,t) {
       const elapsed=t-shell.born-(shell.large?1.12:.85);
@@ -1082,6 +1238,8 @@
       const t=stage==='finale' ? (ms-finaleStart)/1000 : ms/1000;
       if (stage==='finale') {
         pen.drawImage(backdrop,0,0);
+        drawMovingWater(reduced.matches?0:t);
+        drawWaterReflections(shells,t,reduced.matches?0:t);
         drawBranchTraffic(pen,reduced.matches?0:t);
         drawTraffic(pen,reduced.matches?0:t);
         if (!reduced.matches && t>=nextHeart) {
