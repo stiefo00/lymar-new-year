@@ -138,11 +138,11 @@
         <div class="paperInner">
           <div class="paperScroll" id="paperScroll" tabindex="0" aria-label="Arabic love letter">
             <div class="sr" id="letterWords" lang="ar-SY" dir="rtl">
-              <h2>يا ليمارو،</h2>
-              <p>من وقت ما عرفتك، وصارت الأيام العادية إلها طعم تاني. ضحكتك بتنوّر قلبي، وكلمة منك بتخلّيني أهدى حتى بأصعب يوم.</p>
-              <p>بتمنّى نضلّ سوا، نضحك من قلبنا، ونعيش لحظات حلوة بتضلّ معنا. وكل ما نتطلّع عالسما، نتذكّر قديش في أشياء حلوة ناطرَتنا.</p>
-              <p>بهالسنة الجديدة، بتمنّالك فرح قدّ السما، وراحة بال، وكل شي قلبك بيتمنّاه. بحبّك كتير، ووجودك بحياتي أحلى هدية.</p>
-              <p>كل سنة وإنتِ بخير يا ليمارو.</p>
+              <h2>يا ليمارو</h2>
+              <p>من وقت ما عرفتك وصارت الأيام العادية إلها طعم تاني ضحكتك بتنوّر قلبي وكلمة منك بتخلّيني أهدى حتى بأصعب يوم</p>
+              <p>بتمنّى نضلّ سوا نضحك من قلبنا ونعيش لحظات حلوة بتضلّ معنا وكل ما نتطلّع عالسما نتذكّر قديش في أشياء حلوة ناطرَتنا</p>
+              <p>بهالسنة الجديدة بتمنّالك فرح قدّ السما وراحة بال وكل شي قلبك بيتمنّاه بحبّك كتير ووجودك بحياتي أحلى هدية</p>
+              <p>كل سنة وإنتِ بخير يا قلبي</p>
             </div>
             <canvas id="letterCanvas" aria-hidden="true"></canvas>
           </div>
@@ -160,7 +160,7 @@
         <span class="pixel mainText" data-pixel>I LOVE YOU</span>
         <span class="pixel nameText" data-pixel>LYMARO</span>
       </h1>
-      <button class="skyHint" id="skyHint" aria-label="Launch another heart firework">
+      <button class="skyHint" id="skyHint" aria-label="Launch another firework">
         <span class="pixel small" data-pixel>TAP THE SKY FOR MORE FIREWORKS</span>
       </button>
     </section>
@@ -214,7 +214,9 @@
     }
     document.querySelectorAll('[data-pixel]').forEach(pixelText);
 
-    let audio, soundOn = false, soundPreference = null, toastTimer;
+    let audio, master, noiseBuffer, fallbackAudio, soundOn=false, soundPreference=null, toastTimer;
+    let fallbackLast=-1000;
+    let lastBoom=-10;
     function toast(message) {
       $('toast').textContent = message;
       $('toast').classList.add('show');
@@ -230,35 +232,145 @@
       $('sound').setAttribute('aria-label', soundOn ? 'Turn sound off' : 'Turn sound on');
     }
     soundIcon();
-    async function unlockSound() {
-      try {
-        const Audio = window.AudioContext || window.webkitAudioContext;
-        if (!Audio) throw new Error('Audio unavailable');
-        if (!audio) audio = new Audio();
-        await audio.resume();
-        soundOn = audio.state === 'running';
-        soundIcon();
-        if (!soundOn) toast('Sound is unavailable');
-      } catch (_) { toast('Sound is unavailable'); }
+    function makeFallbackAudio() {
+      if(fallbackAudio) return fallbackAudio;
+      // A small local WAV keeps sound available when Web Audio is unsupported.
+      const rate=22050, seconds=2.5, samples=Math.floor(rate*seconds);
+      const bytes=new ArrayBuffer(44+samples*2), v=new DataView(bytes);
+      const write=(offset,str)=>{ for(let i=0;i<str.length;i++) v.setUint8(offset+i,str.charCodeAt(i)); };
+      write(0,'RIFF'); v.setUint32(4,36+samples*2,true); write(8,'WAVE');
+      write(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true);
+      v.setUint16(22,1,true); v.setUint32(24,rate,true); v.setUint32(28,rate*2,true);
+      v.setUint16(32,2,true); v.setUint16(34,16,true); write(36,'data'); v.setUint32(40,samples*2,true);
+      let low=0, phase=0;
+      const crackles=Array.from({length:24},()=>.10+Math.random()*1.45);
+      for(let i=0;i<samples;i++) {
+        const t=i/rate-.25;
+        if(t<0) continue;
+        const noise=Math.random()*2-1;
+        low=.94*low+.06*noise;
+        phase+=2*Math.PI*(42+85*Math.exp(-t*9))/rate;
+        let sample=noise*.52*Math.exp(-t*32)+low*1.7*Math.exp(-t*2.7)+Math.sin(phase)*.24*Math.exp(-t*5);
+        for(const at of crackles) if(t>=at && t<at+.045) sample+=noise*.23*Math.exp(-(t-at)*100);
+        v.setInt16(44+i*2,Math.max(-1,Math.min(1,sample))*30000,true);
+      }
+      const el=new Audio(URL.createObjectURL(new Blob([bytes],{type:'audio/wav'})));
+      el.preload='auto'; el.setAttribute('playsinline','');
+      fallbackAudio=el;
+      return el;
     }
-    $('sound').addEventListener('click', async () => {
-      if (soundOn) { soundPreference = false; soundOn = false; soundIcon(); return; }
-      soundPreference = true;
-      await unlockSound();
-      if (soundOn) sparkleSound();
+    function unlockFallback() {
+      try {
+        const el=makeFallbackAudio();
+        el.currentTime=0;
+        const playing=el.play();
+        return Promise.resolve(playing).then(()=>{
+          setTimeout(()=>{ if(el.currentTime<.24) el.pause(); },90);
+          soundOn=soundPreference!==false; soundIcon(); return soundOn;
+        }).catch(()=>{
+          soundOn=false; soundIcon(); toast('Tap the speaker to enable sound'); return false;
+        });
+      } catch(_) {
+        soundOn=false; soundIcon(); toast('Sound is unavailable in this browser');
+        return Promise.resolve(false);
+      }
+    }
+    function unlockSound() {
+      // Create and resume the audio context directly inside a user gesture for iOS Safari.
+      if(soundPreference===false) return Promise.resolve(false);
+      if(fallbackAudio) return unlockFallback();
+      try {
+        const Audio=window.AudioContext || window.webkitAudioContext;
+        if(!Audio) throw new Error('Audio unavailable');
+        if(!audio || audio.state==='closed') {
+          audio=new Audio();
+          const limiter=audio.createDynamicsCompressor();
+          limiter.threshold.value=-16; limiter.knee.value=12;
+          limiter.ratio.value=5; limiter.attack.value=.003; limiter.release.value=.22;
+          master=audio.createGain(); master.gain.value=.65;
+          master.connect(limiter); limiter.connect(audio.destination);
+          noiseBuffer=audio.createBuffer(1,Math.floor(audio.sampleRate*2.6),audio.sampleRate);
+          const data=noiseBuffer.getChannelData(0);
+          for(let i=0;i<data.length;i++) data[i]=Math.random()*2-1;
+          audio.onstatechange=()=>{
+            if(fallbackAudio) return;
+            soundOn=audio.state==='running' && soundPreference!==false;
+            soundIcon();
+          };
+        }
+        // A silent source primes the output on mobile browsers.
+        const prime=audio.createBufferSource(), silent=audio.createGain();
+        prime.buffer=audio.createBuffer(1,1,audio.sampleRate);
+        silent.gain.value=0; prime.connect(silent); silent.connect(master);
+        prime.onended=()=>{ prime.disconnect(); silent.disconnect(); };
+        prime.start();
+        const resumed=audio.state==='running' ? Promise.resolve() : audio.resume();
+        return resumed.then(()=>{
+          soundOn=audio.state==='running' && soundPreference!==false;
+          soundIcon();
+          if(!soundOn && soundPreference===true) toast('Tap the speaker to enable sound');
+          return soundOn;
+        }).catch(()=>unlockFallback());
+      } catch(_) {
+        return unlockFallback();
+      }
+    }
+    $('sound').addEventListener('click', () => {
+      if(soundOn) {
+        soundPreference=false; soundOn=false;
+        if(master && audio) master.gain.setTargetAtTime(0,audio.currentTime,.015);
+        if(fallbackAudio) fallbackAudio.pause();
+        soundIcon(); return;
+      }
+      soundPreference=true;
+      if(master && audio) master.gain.setTargetAtTime(.65,audio.currentTime,.015);
+      unlockSound().then(ok=>{ if(ok) fireworkSound(false,true); });
     });
-    function sparkleSound() {
-      if (!soundOn || !audio || audio.state !== 'running') return;
-      const duration = .42, size = Math.floor(audio.sampleRate * duration);
-      const buffer = audio.createBuffer(1, size, audio.sampleRate), data = buffer.getChannelData(0);
-      for (let i = 0; i < size; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / size, 3);
-      const source = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
-      source.buffer = buffer;
-      filter.type = 'lowpass';
-      filter.frequency.value = 1100;
-      gain.gain.value = .18;
-      source.connect(filter); filter.connect(gain); gain.connect(audio.destination);
-      source.start();
+    function fireworkSound(large=false,preview=false) {
+      if(soundOn && fallbackAudio) {
+        const now=performance.now();
+        if(!preview && now-fallbackLast<600) return;
+        fallbackLast=now;
+        try {
+          fallbackAudio.currentTime=.25;
+          const play=fallbackAudio.play();
+          if(play) play.catch(()=>{ soundOn=false; soundIcon(); toast('Tap the speaker to enable sound'); });
+        } catch(_) { soundOn=false; soundIcon(); }
+        return;
+      }
+      if(!soundOn || !audio || audio.state!=='running' || !noiseBuffer) return;
+      const now=audio.currentTime;
+      if(!preview && now-lastBoom<.60) return;
+      lastBoom=now;
+      const volume=large ? .80 : .46;
+      function noiseLayer(at,duration,frequency,endFrequency,level,attack) {
+        const source=audio.createBufferSource(), filter=audio.createBiquadFilter(), gain=audio.createGain();
+        source.buffer=noiseBuffer; filter.type='lowpass'; filter.Q.value=.7;
+        filter.frequency.setValueAtTime(frequency,at);
+        filter.frequency.exponentialRampToValueAtTime(endFrequency,at+duration);
+        gain.gain.setValueAtTime(.0001,at);
+        gain.gain.exponentialRampToValueAtTime(level,at+attack);
+        gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
+        source.connect(filter); filter.connect(gain); gain.connect(master);
+        source.onended=()=>{ source.disconnect(); filter.disconnect(); gain.disconnect(); };
+        source.start(at,Math.random()*.15,Math.min(duration,2.4));
+      }
+      // A sharp report, a deeper rolling boom, and scattered crackles.
+      noiseLayer(now,.14,4800,850,volume*.52,.004);
+      noiseLayer(now+.012,large?1.8:1.15,360,65,volume*.75,.018);
+      const osc=audio.createOscillator(), bass=audio.createGain();
+      osc.type='sine'; osc.frequency.setValueAtTime(large?112:145,now);
+      osc.frequency.exponentialRampToValueAtTime(38,now+.65);
+      bass.gain.setValueAtTime(.0001,now);
+      bass.gain.exponentialRampToValueAtTime(volume*.30,now+.012);
+      bass.gain.exponentialRampToValueAtTime(.0001,now+.72);
+      osc.connect(bass); bass.connect(master);
+      osc.onended=()=>{ osc.disconnect(); bass.disconnect(); };
+      osc.start(now); osc.stop(now+.74);
+      for(let i=0;i<(large?16:8);i++) {
+        const at=now+.10+Math.random()*(large?1.35:.85);
+        noiseLayer(at,.045+Math.random()*.08,1600+Math.random()*3500,700,volume*(.025+Math.random()*.055),.003);
+      }
     }
 
     const letterCanvas = $('letterCanvas'), paperScroll = $('paperScroll');
@@ -363,7 +475,7 @@
       pixelText(label);
       if (!paused) pauseUntil = 0;
     });
-    $('open').addEventListener('click', showLetter);
+    $('open').addEventListener('click', () => { if(soundPreference!==false) unlockSound(); showLetter(); });
     $('press').addEventListener('click', () => {
       if (stage !== 'letter' || !finished) return;
       stage = 'transition';
@@ -456,11 +568,54 @@
     function ridge(c, coordinates, color) {
       poly(c,coordinates.map(([x,y])=>[x*w,y*h]),color);
     }
+    function paintOcean(c) {
+      const r=randomSeed(48206), horizon=Math.round(h*.485);
+      const sx=Math.round(w*.77), sy=horizon-1;
+      const radius=Math.max(3,Math.round(Math.min(w*.045,h*.034)));
+      // A warm glow in the dusk sky, with a small pixel sun on the horizon.
+      c.save();
+      const halo=c.createRadialGradient(sx,sy,0,sx,sy,radius*6);
+      halo.addColorStop(0,'rgba(255,176,112,.46)');
+      halo.addColorStop(.42,'rgba(244,111,113,.20)');
+      halo.addColorStop(1,'rgba(225,91,125,0)');
+      c.fillStyle=halo; c.fillRect(0,0,w,horizon+1);
+      c.restore();
+      for(let dy=-radius;dy<=radius;dy++) {
+        const half=Math.floor(Math.sqrt(radius*radius-dy*dy));
+        const col=dy<-radius*.45?'#ffe9a8':dy<0?'#ffd18d':'#fa987b';
+        rect(c,sx-half,sy+dy,half*2+1,1,col);
+      }
+      // Water covers the lower half of the sun.
+      const sea=c.createLinearGradient(0,horizon,0,h*.69);
+      sea.addColorStop(0,'#a86d82');
+      sea.addColorStop(.18,'#735d7c');
+      sea.addColorStop(.48,'#465572');
+      sea.addColorStop(1,'#293c59');
+      c.fillStyle=sea; c.fillRect(0,horizon,w,Math.ceil(h*.70)-horizon);
+      rect(c,0,horizon,w,1,'#d79891');
+      // Thin wavelets grow wider toward the shore.
+      for(let i=0;i<w*2.7;i++) {
+        const d=r(), y=horizon+d*(h*.69-horizon);
+        const x=r()*w, len=1+Math.floor(r()*(2+d*9));
+        c.globalAlpha=.22+r()*.40;
+        rect(c,x,y,len,1,r()>.52?'#a392af':r()>.5?'#708aa6':'#313e63');
+      }
+      c.globalAlpha=1;
+      // Broken gold reflections stretch from the sunset toward the city.
+      for(let i=0;i<110;i++) {
+        const d=r(), y=horizon+2+d*(h*.16);
+        const x=sx+(r()-.5)*w*(.025+d*.23);
+        c.globalAlpha=(.28+r()*.58)*(1-d*.35);
+        rect(c,x,y,1+r()*(2+d*10),1,r()>.5?'#ffd398':'#f3a18a');
+      }
+      c.globalAlpha=1;
+      // Low islands on the far horizon leave the sea open.
+      ridge(c,[[0,.485],[.025,.479],[.046,.478],[.068,.483],[.093,.481],[.12,.485]],'#67506a');
+      ridge(c,[[.90,.485],[.925,.480],[.94,.477],[.962,.481],[.98,.479],[1,.483],[1,.487]],'#67506a');
+    }
     function paintCity(c) {
       const r=randomSeed(91821);
-      // Hazy mountains and the skyline sit far across the valley.
-      ridge(c,[[0,.61],[.06,.59],[.12,.60],[.21,.55],[.29,.58],[.37,.54],[.45,.57],[.53,.55],[.62,.59],[.70,.55],[.79,.57],[.88,.54],[1,.59],[1,.78],[0,.78]],'#59405a');
-      ridge(c,[[0,.64],[.09,.61],[.17,.63],[.25,.59],[.35,.62],[.43,.59],[.51,.63],[.61,.60],[.7,.63],[.8,.60],[.91,.62],[1,.60],[1,.79],[0,.79]],'#40334c');
+      // The city is silhouetted against the open water.
       const u=Math.max(1,Math.round(h/520));
       const layers=[
         {base:.640, low:.018, high:.057, face:'#51435b', side:'#44374e', roof:'#715970'},
@@ -509,6 +664,166 @@
         rect(c,x*w,y*h,(1+Math.floor(r()*4))*u,u,r()>.5?'#725268':'#171a30');
       }
       c.globalAlpha=1;
+    }
+    const roadBranches=[
+      {start:[.12,.657],ctrl:[[.20,.69],[.43,.715]],join:.64},
+      {start:[.88,.655],ctrl:[[.82,.695],[.68,.723]],join:.66},
+      {start:[-.12,.815],ctrl:[[.09,.808],[.31,.779]],join:.83},
+      {start:[1.12,.81],ctrl:[[.94,.80],[.78,.778]],join:.82}
+    ];
+    function branchPoint(t,route) {
+      const end=bridgePoint(route.join), a=1-t;
+      const p0=[route.start[0]*w,route.start[1]*h];
+      const p1=[route.ctrl[0][0]*w,route.ctrl[0][1]*h];
+      // Enter the main highway along its direction of travel.
+      const prev=bridgePoint(route.join-.075);
+      const p2=[prev.x*.8+route.ctrl[1][0]*w*.2,prev.y*.8+route.ctrl[1][1]*h*.2], p3=[end.x,end.y];
+      const x=a*a*a*p0[0]+3*a*a*t*p1[0]+3*a*t*t*p2[0]+t*t*t*p3[0];
+      const y=a*a*a*p0[1]+3*a*a*t*p1[1]+3*a*t*t*p2[1]+t*t*t*p3[1];
+      const dx=3*a*a*(p1[0]-p0[0])+6*a*t*(p2[0]-p1[0])+3*t*t*(p3[0]-p2[0]);
+      const dy=3*a*a*(p1[1]-p0[1])+6*a*t*(p2[1]-p1[1])+3*t*t*(p3[1]-p2[1]);
+      const len=Math.hypot(dx,dy)||1;
+      const half=w*.005+(end.half*.48-w*.005)*t*t;
+      return {x,y,nx:dy/len,ny:-dx/len,half};
+    }
+    function branchEdge(t,route,lane,offset=0) {
+      const p=branchPoint(t,route);
+      return [p.x+p.nx*p.half*lane,p.y+p.ny*p.half*lane+offset];
+    }
+    function branchStrip(c,route,t0,t1,a,b,color,offset=0) {
+      const pts=[];
+      for(let i=0;i<=30;i++) pts.push(branchEdge(t0+(t1-t0)*i/30,route,a,offset));
+      for(let i=30;i>=0;i--) pts.push(branchEdge(t0+(t1-t0)*i/30,route,b,offset));
+      poly(c,pts,color);
+    }
+    function paintBranches(c) {
+      const u=Math.max(1,Math.round(h/550));
+      for(const route of roadBranches) {
+        for(let i=2;i<10;i++) {
+          const t=i/10,p=branchPoint(t,route), bottom=p.y+h*(.012+.033*t);
+          rect(c,p.x-2*u,p.y,4*u,bottom-p.y,'#644b5d');
+          rect(c,p.x-2*u,p.y,u,bottom-p.y,'#93717c');
+        }
+        branchStrip(c,route,0,1,-1,1,'#715263',h*.007);
+        branchStrip(c,route,0,1,-1,1,'#343244');
+        branchStrip(c,route,0,1,-1,-.88,'#b38988');
+        branchStrip(c,route,0,1,.88,1,'#b38988');
+        branchStrip(c,route,0,1,-.04,.04,'#c69c87');
+        for(let i=1;i<20;i++) {
+          const t=i/20;
+          branchStrip(c,route,t,t+.018,-.53,-.47,'#ddbc94');
+          branchStrip(c,route,t,t+.018,.47,.53,'#ddbc94');
+        }
+        for(let i=2;i<12;i++) {
+          const t=i/12, p=branchEdge(t,route,-1), pole=h*(.003+.012*t);
+          line(c,p[0],p[1],p[0],p[1]-pole,'#94747d');
+          rect(c,p[0]-u,p[1]-pole,2*u,u,'#ffe0a2');
+        }
+      }
+    }
+    function drawBranchTraffic(c,time) {
+      for(let j=0;j<roadBranches.length;j++) {
+        const route=roadBranches[j];
+        for(let side=0;side<2;side++) for(let i=0;i<5;i++) {
+          const phase=(i/5+time*(.065+side*.008)+j*.09)%1;
+          const t=side ? 1-phase : phase;
+          if(t>.94) continue;
+          const p=branchPoint(t,route), lane=side?-.40:.40;
+          const x=p.x+p.nx*p.half*lane, y=p.y+p.ny*p.half*lane;
+          const size=Math.max(1,p.half*.27), col=['#dc92a9','#91b6cf','#e0ae83','#b5a2d4'][(i+j)%4];
+          rect(c,x-size*.5,y-size*.5,size,size*.8,'#252537');
+          rect(c,x-size*.4,y-size*.7,size*.8,size*.65,col);
+          rect(c,x-size*.25,y-size*.65,size*.5,size*.22,'#a4c4d2');
+          rect(c,x-size*.35,y,size*.23,size*.18,side?'#ff7187':'#ffe6ae');
+          rect(c,x+size*.12,y,size*.23,size*.18,side?'#ff7187':'#ffe6ae');
+        }
+      }
+    }
+    // A divided highway runs over a viaduct and disappears between the city towers.
+    function bridgePoint(t) {
+      return {
+        x:w*(.50+.095*Math.sin(Math.PI*t)-.025*Math.sin(2*Math.PI*t)),
+        y:h*(.657+.218*Math.pow(t,1.42)),
+        half:w*(.006+.29*Math.pow(t,1.55))
+      };
+    }
+    function bridgeEdge(t,lane) {
+      const p=bridgePoint(t);
+      return [p.x+lane*p.half,p.y];
+    }
+    function bridgeStrip(c,t0,t1,a,b,color) {
+      const pts=[];
+      for(let i=0;i<=30;i++) pts.push(bridgeEdge(t0+(t1-t0)*i/30,a));
+      for(let i=30;i>=0;i--) pts.push(bridgeEdge(t0+(t1-t0)*i/30,b));
+      poly(c,pts,color);
+    }
+    function paintBridge(c) {
+      const u=Math.max(1,Math.round(h/550));
+      // Piers recede toward the skyline, with crossbeams under the deck.
+      for(let i=1;i<=9;i++) {
+        const t=i/10,p=bridgePoint(t),th=h*(.002+.014*t);
+        for(const lane of [-.78,.78]) {
+          const x=p.x+lane*p.half, base=p.y+h*(.013+.043*t);
+          const pw=u*(1+3*t);
+          poly(c,[[x-pw,p.y],[x+pw,p.y],[x+pw*1.3,base],[x-pw*1.3,base]],'#574357');
+          rect(c,x-pw,p.y,u,base-p.y,'#92717a');
+        }
+        rect(c,p.x-p.half,p.y+th,p.half*2,u*(1+t),'#705363');
+      }
+      // The visible sides of the elevated roadway.
+      for(const side of [-1,1]) {
+        const pts=[];
+        for(let i=0;i<=60;i++) pts.push(bridgeEdge(i/60,side));
+        for(let i=60;i>=0;i--) {
+          const t=i/60,p=bridgePoint(t);
+          pts.push([p.x+side*p.half,p.y+h*(.001+.014*t)]);
+        }
+        poly(c,pts,side<0?'#705465':'#4b3b50');
+      }
+      bridgeStrip(c,0,1,-1,1,'#343244');
+      bridgeStrip(c,0,1,-1,-.93,'#b38988');
+      bridgeStrip(c,0,1,.93,1,'#b38988');
+      bridgeStrip(c,0,1,-.035,.035,'#c69c87');
+      // Perspective lane markings get longer as they approach the lookout.
+      for(let i=1;i<30;i++) {
+        const t=i/30, end=Math.min(1,t+.012+.008*t);
+        bridgeStrip(c,t,end,-.52,-.49,'#ddbc94');
+        bridgeStrip(c,t,end,.49,.52,'#ddbc94');
+      }
+      for(let i=1;i<20;i++) {
+        const t=i/20,p=bridgePoint(t),pole=h*(.003+.024*t);
+        for(const side of [-1,1]) {
+          const x=p.x+side*p.half;
+          line(c,x,p.y,x,p.y-pole,'#94747d');
+          line(c,x,p.y-pole,x-side*(1+3*t)*u,p.y-pole,'#b79691');
+          rect(c,x-side*(1+3*t)*u,p.y-pole,u*(1+t),u,'#ffe0a2');
+        }
+      }
+    }
+    function drawTraffic(c,time) {
+      const paints=['#d68a9f','#8caec5','#d7a47b','#a897c8','#8caeaa','#d6b3ab'];
+      const cars=[];
+      for(let side=0;side<2;side++) {
+        for(let i=0;i<9;i++) {
+          const phase=(i/9+time*(.052+side*.006)+side*.035)%1;
+          const t=side ? 1-phase : phase;
+          cars.push({t,side,i});
+        }
+      }
+      cars.sort((a,b)=>a.t-b.t);
+      for(const car of cars) {
+        const p=bridgePoint(car.t), lane=car.side?-.32:.32;
+        const x=p.x+lane*p.half,y=p.y, size=Math.max(1,p.half*.23);
+        const col=paints[(car.i+car.side*3)%paints.length];
+        const cw=size, ch=Math.max(1,size*.55);
+        rect(c,x-cw*.55,y-ch*.15,cw*1.1,ch*.38,'#211f32');
+        rect(c,x-cw*.5,y-ch*.72,cw,ch*.65,col);
+        rect(c,x-cw*.32,y-ch*1.15,cw*.64,ch*.48,col);
+        rect(c,x-cw*.24,y-ch*1.04,cw*.48,ch*.30,'#9bbbd0');
+        const light=car.side?'#ff7187':'#ffe6ae';
+        rect(c,x-cw*.43,y-ch*.48,cw*.19,ch*.22,light);
+        rect(c,x+cw*.24,y-ch*.48,cw*.19,ch*.22,light);
+      }
     }
     function makePeople() {
       const boy=document.createElement('canvas'), girl=document.createElement('canvas');
@@ -568,13 +883,32 @@
         }
       }
       c.globalAlpha=1;
-      for (let i=0;i<Math.round(w/5);i++) {
-        const side=r()>.5, x=side?w*(.72+r()*.28):w*r()*.28;
-        const y=h*(.93+r()*.07), height=2+r()*5;
-        line(c,x,y,x-1,y-height,'#51536a');
-        if (r()>.56) {
-          rect(c,x-1,y-height-1,3,2,r()>.5?'#d681a1':'#d7a47f');
-          rect(c,x,y-height,1,1,'#ffe0ab');
+      // Small flowers grow in clusters across the rocky mountain.
+      function groundAt(x) {
+        for(let i=0;i<outline.length-3;i++) {
+          const a=outline[i],b=outline[i+1];
+          if(x>=a[0] && x<=b[0]) return a[1]+(b[1]-a[1])*(x-a[0])/(b[0]-a[0]);
+        }
+        return 1;
+      }
+      const petals=['#ff8db8','#ffd18a','#c79cff','#f8c5db','#9ecff2','#fff0c8'];
+      for(let cluster=0;cluster<100;cluster++) {
+        const cx=r(), gy=groundAt(cx), cy=gy+(1-gy)*(.15+r()*.78);
+        for(let j=0;j<5;j++) {
+          const x=Math.round((cx+(r()-.5)*.045)*w);
+          const y=Math.round((cy+(r()-.5)*.018)*h);
+          if(x<0 || x>=w || y>h-2 || y<h*groundAt(x/w)+3) continue;
+          if(Math.abs(x/w-.5)<.15 && y<h*.87) continue;
+          const stem=3+Math.floor(r()*7), col=petals[Math.floor(r()*petals.length)];
+          line(c,x,y,x-1,y-stem,'#66816e');
+          rect(c,x-2,y-2,2,1,'#819079');
+          rect(c,x-2,y-stem-1,5,2,col);
+          rect(c,x-1,y-stem-2,3,4,col);
+          rect(c,x,y-stem,1,1,'#ffdfa0');
+          if(r()>.55) {
+            rect(c,x-3,y-stem,2,2,col); rect(c,x+2,y-stem,2,2,col);
+            rect(c,x,y-stem-3,1,2,col);
+          }
         }
       }
       const s=Math.max(1,Math.min(Math.round(h*.185/49),Math.floor(w*.30/50)));
@@ -597,7 +931,10 @@
         layer.getContext('2d').imageSmoothingEnabled = false;
       }
       paintSky(back, 27419);
+      paintOcean(back);
       paintCity(back);
+      paintBranches(back);
+      paintBridge(back);
       paintForeground(front);
       const r=randomSeed(7611);
       ambientHearts=Array.from({length:15},()=>({x:r(),y:r(),phase:r()*6.28,size:r()>.8?2:1}));
@@ -609,18 +946,43 @@
       const y=-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/16;
       return [x,y];
     }
-    function newHeart(x,y,large,born) {
-      const count=large?720:190, particles=[];
-      for (let i=0;i<count;i++) {
-        const a=Math.PI*2*i/count, q=heartCurve(a);
-        const depth=i%5===0 ? .50+Math.random()*.42 : .91+Math.random()*.12;
+    const fireworkColors=[
+      {glow:[255,105,159], sparks:['#ff8eb9','#ffd0df','#ffb3cb','#ffe1b5']},
+      {glow:[255,164,68], sparks:['#ffb84d','#ffe499','#fff0bd','#ff864e']},
+      {glow:[69,185,255], sparks:['#59c9ff','#a1edff','#b8c5ff','#e1f8ff']},
+      {glow:[168,91,255], sparks:['#aa80ff','#e0b0ff','#f2caff','#b5a1ff']},
+      {glow:[72,242,157], sparks:['#62edab','#a8ffd4','#e0ffab','#4fcfba']},
+      {glow:[255,69,76], sparks:['#ff5b73','#ff9b8b','#ffc2a3','#ffcf80']}
+    ];
+    let shellCount=0, mainPalette=0;
+    function newHeart(x,y,large,born,kind='heart',palette=0) {
+      const count=large?720:260, particles=[], colors=fireworkColors[palette].sparks;
+      for(let i=0;i<count;i++) {
+        const a=Math.PI*2*i/count;
+        let q, depth;
+        if(kind==='heart') {
+          q=heartCurve(a);
+          depth=i%5===0 ? .50+Math.random()*.42 : .91+Math.random()*.12;
+        } else if(kind==='ring') {
+          q=[Math.cos(a),Math.sin(a)*.64];
+          depth=.92+Math.random()*.12;
+        } else {
+          // Project a spherical burst onto the pixel sky.
+          const z=1-2*(i+.5)/count, rad=Math.sqrt(1-z*z), angle=i*2.399963;
+          q=[Math.cos(angle)*rad,Math.sin(angle)*rad];
+          depth=.87+Math.random()*.16;
+        }
         particles.push({
-          x:q[0]*depth, y:q[1]*depth,
-          color:colors[Math.floor(Math.random()*colors.length)],
-          life:.78+Math.random()*.22, phase:Math.random()*6.28
+          x:q[0]*depth,y:q[1]*depth,color:colors[Math.floor(Math.random()*colors.length)],
+          life:.78+Math.random()*.22,phase:Math.random()*6.28
         });
       }
-      return {x,y,large,born,particles};
+      return {x,y,large,born,kind,palette,particles,heard:false};
+    }
+    function newSkyFirework(x,y,born) {
+      const n=shellCount++;
+      const kind=['round','heart','ring','round','heart'][n%5];
+      return newHeart(x,y,false,born,kind,1+n%5);
     }
     function heartRadius(large) {
       return large ? Math.min(w*.405,h*.235) : Math.min(w*.145,h*.105);
@@ -634,11 +996,12 @@
       c.save();
       c.beginPath(); c.rect(0,0,w,h*.59); c.clip();
       c.globalCompositeOperation='screen';
+      const rgb=fireworkColors[shell.palette].glow.join(',');
       const glow=c.createRadialGradient(x,y,0,x,y,radius*(shell.large?2.4:2.1));
-      glow.addColorStop(0,'rgba(255,154,166,'+(strength*.32)+')');
-      glow.addColorStop(.38,'rgba(255,103,153,'+(strength*.26)+')');
-      glow.addColorStop(.72,'rgba(166,77,145,'+(strength*.13)+')');
-      glow.addColorStop(1,'rgba(130,53,131,0)');
+      glow.addColorStop(0,'rgba('+rgb+','+(strength*.32)+')');
+      glow.addColorStop(.38,'rgba('+rgb+','+(strength*.26)+')');
+      glow.addColorStop(.72,'rgba('+rgb+','+(strength*.13)+')');
+      glow.addColorStop(1,'rgba('+rgb+',0)');
       c.fillStyle=glow; c.fillRect(0,0,w,h*.59);
       c.restore();
     }
@@ -661,20 +1024,32 @@
         for (let i=12;i>=0;i--) {
           const q=Math.max(0,p-i*.012);
           c.globalAlpha=(13-i)/13;
-          rect(c,startX+(x-startX)*q,startY+(y-startY)*q,1,i<3?2:1,i<3?'#fff0c0':'#ff9bb9');
+          rect(c,startX+(x-startX)*q,startY+(y-startY)*q,1,i<3?2:1,i<3?'#fff0c0':fireworkColors[shell.palette].sparks[0]);
         }
         c.globalAlpha=1;
         rect(c,xx,yy,2,2,'#fff5d5');
         return;
       }
       const elapsed=age-rise, grow=1-Math.pow(1-Math.min(1,elapsed/1.05),3);
+      if(!shell.heard && elapsed<.22 && !reduced.matches) {
+        fireworkSound(shell.large); shell.heard=true;
+      }
       const fade=Math.min(1,Math.max(0,1-(elapsed-1.6)/(life-rise-1.6)));
       const drift=Math.max(0,elapsed-1.2)*h*.007;
       if (fade<=0) return;
       // A heart-shaped shock wave opens into the sparkling trails.
       if(elapsed<1.6) {
         const wave=1-Math.pow(1-Math.min(1,elapsed/1.6),2);
-        heartWave(c,x,y,radius*(.12+wave*1.10),.65*(1-wave),'#ffe7bd');
+        if(shell.kind==='heart') {
+          heartWave(c,x,y,radius*(.12+wave*1.10),.65*(1-wave),'#ffe7bd');
+        } else {
+          c.globalAlpha=.65*(1-wave);
+          for(let i=0;i<100;i++) {
+            const a=i*Math.PI*2/100, r=radius*(.12+wave*1.10);
+            rect(c,x+Math.cos(a)*r,y+Math.sin(a)*r*(shell.kind==='ring' ? .64 : 1),1,1,'#ffe7bd');
+          }
+          c.globalAlpha=1;
+        }
       }
       for (const p of shell.particles) {
         const a=fade*p.life*(.72+.28*Math.sin(t*13+p.phase));
@@ -699,7 +1074,7 @@
         const p=heartCurve(Math.PI*2*i/420);
         const pulse=1+Math.sin(t*2.2+i*.13)*.013;
         c.globalAlpha=.30+.30*(.5+.5*Math.sin(t*3+i*.7));
-        rect(c,cx+p[0]*radius*pulse,cy+p[1]*radius*pulse,1,1,i%4?'#ff8fb7':'#ffd89f');
+        rect(c,cx+p[0]*radius*pulse,cy+p[1]*radius*pulse,1,1,fireworkColors[mainPalette].sparks[i%4]);
       }
       c.globalAlpha=1;
     }
@@ -707,14 +1082,17 @@
       const t=stage==='finale' ? (ms-finaleStart)/1000 : ms/1000;
       if (stage==='finale') {
         pen.drawImage(backdrop,0,0);
+        drawBranchTraffic(pen,reduced.matches?0:t);
+        drawTraffic(pen,reduced.matches?0:t);
         if (!reduced.matches && t>=nextHeart) {
           const spots=[[.19,.28],[.81,.26],[.32,.39],[.68,.37],[.12,.40],[.89,.38]];
           const spot=spots[Math.floor(t*1.7)%spots.length];
-          shells.push(newHeart(spot[0],spot[1],false,t));
+          shells.push(newSkyFirework(spot[0],spot[1],t));
           nextHeart=t+2.25+Math.random()*.8;
         }
         if (!reduced.matches && t>=nextMain) {
-          shells.push(newHeart(.5,.265,true,t));
+          mainPalette=(mainPalette+1)%fireworkColors.length;
+          shells.push(newHeart(.5,.265,true,t,'heart',mainPalette));
           nextMain=t+13;
         }
         for (const shell of shells) fireworkLight(pen,shell,t);
@@ -763,6 +1141,7 @@
     }
     function startFinale() {
       finaleStart=performance.now();
+      mainPalette=0;
       shells=[newHeart(.5,.265,true,0)];
       nextHeart=3.2;
       nextMain=13;
@@ -770,21 +1149,19 @@
         finaleStart=performance.now()-2400;
         drawWorld(performance.now());
       } else {
-        sparkleSound();
         scheduleWorld();
       }
     }
     function extraHeart(x,y) {
       if (stage!=='finale') return;
       const t=(performance.now()-finaleStart)/1000;
-      const shell=newHeart(Math.max(.10,Math.min(.90,x)),Math.max(.13,Math.min(.48,y)),false,t);
+      const shell=newSkyFirework(Math.max(.10,Math.min(.90,x)),Math.max(.13,Math.min(.48,y)),t);
       if (reduced.matches) {
         shell.born=t-2;
         shells.push(shell);
         drawWorld(performance.now());
       } else {
         shells.push(shell);
-        sparkleSound();
       }
     }
     world.addEventListener('pointerdown', e => {
@@ -793,6 +1170,10 @@
       extraHeart((e.clientX-box.left)/box.width,(e.clientY-box.top)/box.height);
     });
     $('skyHint').addEventListener('click', () => extraHeart(.5,.25));
+    // Restore audio after a phone returns from the background on the next tap.
+    document.addEventListener('click', () => {
+      if(stage==='finale' && soundPreference!==false && !soundOn) unlockSound();
+    }, true);
     addEventListener('resize',resizeWorld);
     document.addEventListener('visibilitychange',() => {
       if (document.hidden) { cancelAnimationFrame(worldFrame); worldFrame=0; }
